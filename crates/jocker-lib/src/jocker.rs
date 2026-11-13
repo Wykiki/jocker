@@ -61,35 +61,31 @@ impl Jocker {
     }
 }
 
-#[derive(Default)]
-struct ActionHandles {
-    start_handle: Option<JoinHandle<Result<()>>>,
-    stop_handle: Option<JoinHandle<Result<()>>>,
-}
-
 async fn receive(
     state: Arc<State>,
     mut action_rx: mpsc::Receiver<JockerAction>,
     event_tx: mpsc::Sender<JockerEvent>,
 ) {
-    let mut handles = ActionHandles::default();
+    let mut action_handle: Option<JoinHandle<Result<()>>> = None;
     while let Some(event) = action_rx.recv().await {
         match event {
             JockerAction::Restart(processes) => {
-                todo!("");
+                if let Some(handle) = action_handle {
+                    handle.abort();
+                }
+                action_handle = Some(restart(state.clone(), event_tx.clone(), processes).await);
             }
             JockerAction::Start(processes) => {
-                if let Some(handle) = handles.start_handle {
+                if let Some(handle) = action_handle {
                     handle.abort();
                 }
-                handles.start_handle =
-                    Some(start(state.clone(), event_tx.clone(), processes).await);
+                action_handle = Some(start(state.clone(), event_tx.clone(), processes).await);
             }
             JockerAction::Stop(processes) => {
-                if let Some(handle) = handles.stop_handle {
+                if let Some(handle) = action_handle {
                     handle.abort();
                 }
-                handles.stop_handle = Some(stop(state.clone(), event_tx.clone(), processes).await);
+                action_handle = Some(stop(state.clone(), event_tx.clone(), processes).await);
             }
             _ => unimplemented!(),
         }
@@ -99,6 +95,28 @@ async fn receive(
             "broken jocker action receive loop".to_owned(),
         ))
         .await
+}
+
+pub async fn restart(
+    state: Arc<State>,
+    event_tx: mpsc::Sender<JockerEvent>,
+    processes: Vec<ProcessName>,
+) -> JoinHandle<Result<()>> {
+    trace!("Jocker::restart");
+    tokio::spawn(async move {
+        Stop::new(
+            StopArgs {
+                processes: processes.clone(),
+                kill: false,
+            },
+            state.clone(),
+        )
+        .run(event_tx.clone())
+        .await?;
+        Start::new(StartArgs { processes }, state.clone())
+            .run(event_tx.clone())
+            .await
+    })
 }
 
 pub async fn start(

@@ -8,10 +8,10 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use crate::{
+    Pid,
     command::cargo::BinaryPackage,
     config::ConfigProcess,
     error::{Error, InnerError, Result},
-    Pid,
 };
 
 pub const JOCKER: &str = "jocker";
