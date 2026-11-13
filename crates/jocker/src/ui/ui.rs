@@ -267,9 +267,7 @@ impl Ui {
             // let event = events.next().fuse().await;
             trace!("received user event {event:?}");
             if let Some(ui_event) = Self::user_event(&event) {
-                if let Err(e) = event_tx.send(ui_event) {
-                    error!("unable to send ui event upon receiving user event: {e}");
-                }
+                event_tx.send_or_log(ui_event).await;
             }
         }
         error!("user event loop finished, it should not happen");

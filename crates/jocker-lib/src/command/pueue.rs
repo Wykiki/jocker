@@ -6,18 +6,18 @@ use std::{
 };
 
 use pueue_lib::{
+    Client, Group, Request, Response, Settings, Task, TaskStatus,
     message::{
         AddRequest, GroupRequest, KillRequest, LogRequest, ResetRequest, ResetTarget, Signal,
         StreamRequest, TaskSelection,
     },
     network::socket::ConnectionSettings,
     secret::read_shared_secret,
-    Client, Group, Request, Response, Settings, Task, TaskStatus,
 };
 use snap::read::FrameDecoder;
 use tokio::{
     process::{Child, Command},
-    sync::{mpsc::Sender, Mutex},
+    sync::{Mutex, mpsc::Sender},
     time::sleep,
 };
 use tracing::warn;
@@ -88,7 +88,7 @@ impl Pueue {
             e => {
                 return Err(Error::new(
                     pueue_lib::Error::Generic(format!("{:?}", e)).into(),
-                ))
+                ));
             }
         };
         drop(client);
@@ -195,7 +195,7 @@ impl Pueue {
                         "Received unhandled Response message during logs streaming: {other:?}"
                     ))
                     .into(),
-                ))
+                ));
             }
         }
         Ok(())
@@ -234,7 +234,7 @@ impl Pueue {
                     return Err(Error::new(
                         pueue_lib::Error::Generic(format!("Failure during logs streaming: {text}"))
                             .into(),
-                    ))
+                    ));
                 }
                 other => {
                     return Err(Error::new(
@@ -242,7 +242,7 @@ impl Pueue {
                             "Received unhandled Response message during logs streaming: {other:?}"
                         ))
                         .into(),
-                    ))
+                    ));
                 }
             }
         }

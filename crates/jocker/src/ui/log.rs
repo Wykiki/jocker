@@ -16,14 +16,15 @@ use ratatui::{
 };
 use tokio::{
     sync::{
+        RwLock,
         broadcast::{self, Sender},
-        mpsc, RwLock,
+        mpsc,
     },
     task::JoinHandle,
 };
 use tracing::{error, trace, warn};
 
-use crate::ui::{event::UiEvent, JockerWidgetState};
+use crate::ui::{JockerWidgetState, event::UiEvent};
 
 #[derive(Debug, Default)]
 struct UiLogLine {

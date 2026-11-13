@@ -7,8 +7,8 @@ use jocker_lib::{
     stop::{Stop, StopArgs},
 };
 use pueue_lib::{
-    network::socket::ConnectionSettings, secret::read_shared_secret, Client, Request, Response,
-    Settings,
+    Client, Request, Response, Settings, network::socket::ConnectionSettings,
+    secret::read_shared_secret,
 };
 
 #[tokio::test]

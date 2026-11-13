@@ -27,7 +27,7 @@
 
 use std::{io, time::Duration};
 
-use tokio::signal::unix::{signal, SignalKind};
+use tokio::signal::unix::{SignalKind, signal};
 
 /// How long the graceful shutdown path is given to complete before it is forced.
 pub(crate) const SHUTDOWN_GRACE_PERIOD: Duration = Duration::from_secs(2);

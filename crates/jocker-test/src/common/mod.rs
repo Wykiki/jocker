@@ -1,7 +1,7 @@
 use std::{fs::canonicalize, path::Path, process::Stdio, sync::Arc};
 
 use jocker_lib::{error::Result, state::State};
-use tempfile::{tempdir, TempDir};
+use tempfile::{TempDir, tempdir};
 use tokio::process::Child;
 
 pub async fn setup() -> (Arc<State>, TempDir) {

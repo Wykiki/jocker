@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
 use jocker_lib::{
-    common::{Process, ProcessState as JockerProcessState},
-    event::{JockerAction, JockerEvent},
-    state::State,
     Pid,
+    common::{Process, ProcessState as JockerProcessState},
+    event::{JockerAction, JockerEvent, SendOrLog},
+    state::State,
 };
 use ratatui::{
     buffer::Buffer,
@@ -12,14 +12,14 @@ use ratatui::{
     widgets::{Block, Cell, HighlightSpacing, Row, StatefulWidget, Table, TableState},
 };
 use tokio::sync::{
-    broadcast::{self, Sender},
     RwLock,
+    broadcast::{self, Sender},
 };
 use tracing::{error, trace};
 
 use crate::ui::{
-    event::{ActiveWidgetEvent, UiEvent},
     JockerWidgetState,
+    event::{ActiveWidgetEvent, UiEvent},
 };
 
 #[derive(Debug, Default)]
@@ -144,9 +144,7 @@ impl ProcessState {
                 _ => None,
             };
             if let Some(event) = produced_event {
-                if let Err(e) = event_tx.send(event) {
-                    error!("unable to send ui event from ProcessWidget::handle_event: {e}");
-                }
+                event_tx.send_or_log(event).await;
             }
         }
     }
@@ -157,10 +155,10 @@ impl ProcessState {
         event_tx: broadcast::Sender<UiEvent>,
         stack: Option<String>,
     ) {
-        if stack.is_some() {
-            if let Err(e) = jocker.set_current_stack(&stack).await {
-                error!("unable to set current stack: {e}");
-            }
+        if stack.is_some()
+            && let Err(e) = jocker.set_current_stack(&stack).await
+        {
+            error!("unable to set current stack: {e}");
         }
         match jocker.filter_processes(&[]).await {
             Ok(processes) => {

@@ -1,21 +1,21 @@
 use std::sync::Arc;
 
-use jocker_lib::common::Stack;
 use jocker_lib::state::State;
+use jocker_lib::{common::Stack, event::SendOrLog};
 use ratatui::{
     buffer::Buffer,
     layout::{Constraint, Rect},
     widgets::{Block, HighlightSpacing, Row, StatefulWidget, Table, TableState},
 };
 use tokio::sync::{
-    broadcast::{self},
     RwLock,
+    broadcast::{self},
 };
 use tracing::{error, trace};
 
 use crate::ui::{
-    event::{ActiveWidgetEvent, UiEvent},
     JockerWidgetState,
+    event::{ActiveWidgetEvent, UiEvent},
 };
 
 #[derive(Debug, Default)]
@@ -102,9 +102,7 @@ impl StackState {
                 _ => None,
             };
             if let Some(event) = produced_event {
-                if let Err(e) = event_tx.send(event) {
-                    error!("unable to send ui event: {e}");
-                }
+                event_tx.send_or_log(event).await;
             }
         }
     }

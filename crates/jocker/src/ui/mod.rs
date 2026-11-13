@@ -3,6 +3,6 @@ mod log;
 mod process;
 mod stack;
 mod style;
-pub(crate) mod ui;
+mod ui;
 
 pub(crate) use ui::*;

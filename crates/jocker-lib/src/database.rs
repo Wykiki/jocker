@@ -392,7 +392,7 @@ impl Database {
 mod tests {
     use std::{collections::HashMap, thread::sleep, time::Duration};
 
-    use tempfile::{tempdir, TempDir};
+    use tempfile::{TempDir, tempdir};
     use url::Url;
 
     use super::*;

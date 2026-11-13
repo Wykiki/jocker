@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
 use crate::{
+    Pid,
     common::{Exec, Process, ProcessState},
     error::Result,
     state::State,
-    Pid,
 };
 
 #[derive(Debug, Default, PartialEq)]

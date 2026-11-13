@@ -1,7 +1,7 @@
 use std::{fmt::Display, str::FromStr};
 
-use clap::{builder::PossibleValue, ValueEnum};
-use clap_complete::{shells, Generator};
+use clap::{ValueEnum, builder::PossibleValue};
+use clap_complete::{Generator, shells};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Shell {
