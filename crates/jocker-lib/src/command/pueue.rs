@@ -17,12 +17,14 @@ use pueue_lib::{
 use snap::read::FrameDecoder;
 use tokio::{
     process::{Child, Command},
-    sync::{Mutex, mpsc::Sender},
+    sync::{Mutex, mpsc},
     time::sleep,
 };
-use tracing::warn;
 
-use crate::error::{Error, InnerError, Result};
+use crate::{
+    error::{Error, InnerError, Result},
+    event::{JockerEvent, SendOrLog},
+};
 
 pub(crate) struct Pueue {
     group: String,
@@ -146,20 +148,20 @@ impl Pueue {
 
     pub(crate) async fn logs(
         &self,
-        log_tx: Sender<BTreeMap<usize, Vec<u8>>>,
+        event_tx: mpsc::Sender<JockerEvent>,
         pid: usize,
         lines: Option<usize>,
         follow: bool,
     ) -> Result<()> {
         match follow {
-            true => self.follow(log_tx, pid, lines).await,
-            false => self.log(log_tx, pid, lines).await,
+            true => self.follow(event_tx, pid, lines).await,
+            false => self.log(event_tx, pid, lines).await,
         }
     }
 
     async fn log(
         &self,
-        log_tx: Sender<BTreeMap<usize, Vec<u8>>>,
+        event_tx: mpsc::Sender<JockerEvent>,
         pid: usize,
         lines: Option<usize>,
     ) -> Result<()> {
@@ -185,9 +187,7 @@ impl Pueue {
                         (pid, buf)
                     })
                     .collect();
-                if let Err(e) = log_tx.send(msg).await {
-                    warn!("unable to forward pueue log response: {e}");
-                }
+                event_tx.send_or_log(JockerEvent::Logs(msg)).await;
             }
             other => {
                 return Err(Error::new(
@@ -203,7 +203,7 @@ impl Pueue {
 
     async fn follow(
         &self,
-        log_tx: Sender<BTreeMap<usize, Vec<u8>>>,
+        event_tx: mpsc::Sender<JockerEvent>,
         pid: usize,
         lines: Option<usize>,
     ) -> Result<()> {
@@ -225,9 +225,7 @@ impl Pueue {
                         .into_iter()
                         .map(|(pid, text)| (pid, text.into_bytes()))
                         .collect();
-                    if let Err(e) = log_tx.send(entries).await {
-                        warn!("unable to forward pueue stream response for pid {pid}: {e}");
-                    }
+                    event_tx.send_or_log(JockerEvent::Logs(entries)).await;
                 }
                 Response::Close => break,
                 Response::Failure(text) => {

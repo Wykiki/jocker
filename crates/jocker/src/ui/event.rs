@@ -6,12 +6,10 @@ use crate::signal::Shutdown;
 pub enum UiEvent {
     JockerAction(JockerAction),
     JockerEvent(JockerEvent),
-    FetchedProcesses,
     RestartProcesses,
     SelectProcessWidget,
     SelectStackWidget,
     SelectedProcesses(Vec<String>),
-    SelectedStack(String),
     StartProcesses,
     StopProcesses,
     NewLogs,

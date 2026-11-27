@@ -44,7 +44,7 @@ pub async fn main() -> color_eyre::Result<()> {
         // could drop the terminal mid-draw and skip `ratatui::restore()`.
         Commands::Ui => {
             let terminal = ratatui::init();
-            let result = Ui::spawn(state.clone(), channels, terminal).await;
+            let result = Ui::spawn(channels, terminal).await;
             ratatui::restore();
             if let Some(signal) = result? {
                 info!("ui stopped by {signal}");
@@ -95,7 +95,7 @@ async fn run_command(command: Commands, state: Arc<State>) -> color_eyre::Result
             .map_err(color_eyre::Report::new)?,
         Commands::Ps(args) => {
             let ps: Vec<PsOutputCli> = Ps::new(args.into(), state.clone())
-                .run()
+                .exec()
                 .await
                 .map_err(color_eyre::Report::new)?
                 .into_iter()

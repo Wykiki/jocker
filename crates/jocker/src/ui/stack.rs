@@ -1,17 +1,18 @@
 use std::sync::Arc;
 
-use jocker_lib::state::State;
+use jocker_lib::event::{JockerAction, JockerEvent};
 use jocker_lib::{common::Stack, event::SendOrLog};
 use ratatui::{
     buffer::Buffer,
     layout::{Constraint, Rect},
     widgets::{Block, HighlightSpacing, Row, StatefulWidget, Table, TableState},
 };
+use tokio::sync::mpsc;
 use tokio::sync::{
     RwLock,
     broadcast::{self},
 };
-use tracing::{error, trace};
+use tracing::trace;
 
 use crate::ui::{
     JockerWidgetState,
@@ -62,33 +63,43 @@ pub(super) struct StackState {
 impl StackState {
     pub(super) fn spawn(
         self,
-        jocker: Arc<State>,
+        jocker_action_tx: &mpsc::Sender<JockerAction>,
         event_tx: broadcast::Sender<UiEvent>,
     ) -> Arc<RwLock<Self>> {
         let state: Arc<RwLock<StackState>> = Default::default();
-        tokio::spawn(Self::fetch_stacks(
+        tokio::spawn(Self::handle_event(
             state.clone(),
-            jocker.clone(),
-            event_tx.clone(),
+            jocker_action_tx.clone(),
+            event_tx,
         ));
-        tokio::spawn(Self::handle_event(state.clone(), jocker.clone(), event_tx));
         state
     }
 
     async fn handle_event(
         state: Arc<RwLock<StackState>>,
-        _jocker: Arc<State>,
+        jocker_action_tx: mpsc::Sender<JockerAction>,
         event_tx: broadcast::Sender<UiEvent>,
     ) {
         let mut event_rx = event_tx.subscribe();
+        Self::fetch_stacks(&jocker_action_tx).await;
         while let Ok(event) = event_rx.recv().await {
             let produced_event = match event {
+                UiEvent::JockerEvent(jocker_event) => {
+                    let mut state = state.write().await;
+                    match jocker_event {
+                        JockerEvent::StackList(stacks) => Self::set_stack_list(&mut state, stacks),
+                        JockerEvent::StackChange(_stack) => Some(UiEvent::RenderNeeded), // TODO: Maybe have color change for visual feedback ?
+                        _ => None,
+                    }
+                }
                 UiEvent::ActiveWidget(active_event) if state.read().await.active => {
                     let mut state = state.write().await;
                     match active_event {
                         ActiveWidgetEvent::Down => Some(Self::scroll_down(&mut state.table_state)),
                         ActiveWidgetEvent::Up => Some(Self::scroll_up(&mut state.table_state)),
-                        ActiveWidgetEvent::Select => Some(Self::toggle_select(&mut state)),
+                        ActiveWidgetEvent::Select => {
+                            Some(Self::toggle_select(&mut state, &jocker_action_tx).await)
+                        }
                     }
                 }
                 UiEvent::SelectProcessWidget => {
@@ -107,25 +118,9 @@ impl StackState {
         }
     }
 
-    async fn fetch_stacks(
-        state: Arc<RwLock<StackState>>,
-        jocker: Arc<State>,
-        event_tx: broadcast::Sender<UiEvent>,
-    ) {
-        match jocker.get_stacks().await {
-            Ok(stacks) => {
-                let stacks = stacks.into_iter().map(UiStack::from).collect();
-                let mut state = state.write().await;
-                state.stacks = stacks;
-                if !state.stacks.is_empty() {
-                    state.table_state.select(Some(0));
-                }
-                if let Err(e) = event_tx.send(UiEvent::RenderNeeded) {
-                    error!("unable to send ui event: {e}");
-                }
-            }
-            Err(err) => todo!("{err}"),
-        }
+    async fn fetch_stacks(jocker_action_tx: &mpsc::Sender<JockerAction>) -> Option<UiEvent> {
+        jocker_action_tx.send_or_log(JockerAction::StackList).await;
+        None
     }
 
     fn scroll_down(table_state: &mut TableState) -> UiEvent {
@@ -138,7 +133,20 @@ impl StackState {
         UiEvent::RenderNeeded
     }
 
-    fn toggle_select(state: &mut StackState) -> UiEvent {
+    fn set_stack_list(stack_state: &mut StackState, stacks: Vec<Stack>) -> Option<UiEvent> {
+        trace!("StackWidget::set_stack_list");
+        let stacks = stacks.into_iter().map(UiStack::from).collect::<Vec<_>>();
+        stack_state.stacks = stacks;
+        if !stack_state.stacks.is_empty() {
+            stack_state.table_state.select(Some(0));
+        }
+        Some(UiEvent::RenderNeeded)
+    }
+
+    async fn toggle_select(
+        state: &mut StackState,
+        jocker_action_tx: &mpsc::Sender<JockerAction>,
+    ) -> UiEvent {
         trace!("StackWidget::toggle_select");
         if let Some(index) = state.table_state.selected() {
             // Disable existing stacks
@@ -154,7 +162,11 @@ impl StackState {
             .filter(|stack| stack.selected)
             .map(|stack| stack.name.clone())
             .collect();
-        UiEvent::SelectedStack(selected_stack)
+
+        jocker_action_tx
+            .send_or_log(JockerAction::StackSetCurrent(selected_stack))
+            .await;
+        UiEvent::RenderNeeded
     }
 }
 

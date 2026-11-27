@@ -2,10 +2,12 @@ use std::{path::PathBuf, sync::Arc};
 
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
-use tracing::trace;
+use tracing::{error, trace};
 
 use crate::error::Result;
 use crate::event::{JockerAction, JockerEvent, SendOrLog};
+use crate::logs::{Logs, LogsArgs};
+use crate::ps::{Ps, PsArgs};
 use crate::start::{Start, StartArgs};
 use crate::state::State;
 use crate::stop::{Stop, StopArgs};
@@ -67,27 +69,41 @@ async fn receive(
     event_tx: mpsc::Sender<JockerEvent>,
 ) {
     let mut action_handle: Option<JoinHandle<Result<()>>> = None;
+    let mut log_handle: Option<JoinHandle<Result<()>>> = None;
     while let Some(event) = action_rx.recv().await {
+        trace!("receive action: {event:?}");
+        if let Some(handle) = action_handle
+            && let Err(e) = handle.await
+        {
+            error!("action_handle error: {e}");
+        }
+        action_handle = None;
+
         match event {
-            JockerAction::Restart(processes) => {
-                if let Some(handle) = action_handle {
+            JockerAction::Log(args) => {
+                if let Some(handle) = log_handle {
                     handle.abort();
                 }
+                log_handle = Some(log(state.clone(), event_tx.clone(), args).await);
+            }
+            JockerAction::Restart(processes) => {
                 action_handle = Some(restart(state.clone(), event_tx.clone(), processes).await);
             }
             JockerAction::Start(processes) => {
-                if let Some(handle) = action_handle {
-                    handle.abort();
-                }
                 action_handle = Some(start(state.clone(), event_tx.clone(), processes).await);
             }
             JockerAction::Stop(processes) => {
-                if let Some(handle) = action_handle {
-                    handle.abort();
-                }
                 action_handle = Some(stop(state.clone(), event_tx.clone(), processes).await);
             }
-            _ => unimplemented!(),
+            JockerAction::ProcessFilter(processes) => {
+                action_handle = Some(ps(state.clone(), event_tx.clone(), processes).await);
+            }
+            JockerAction::StackList => {
+                action_handle = Some(stack_list(state.clone(), event_tx.clone()).await);
+            }
+            JockerAction::StackSetCurrent(stack) => {
+                action_handle = Some(stack_set(state.clone(), event_tx.clone(), stack).await);
+            }
         }
     }
     event_tx
@@ -95,6 +111,28 @@ async fn receive(
             "broken jocker action receive loop".to_owned(),
         ))
         .await
+}
+
+pub async fn log(
+    state: Arc<State>,
+    event_tx: mpsc::Sender<JockerEvent>,
+    args: LogsArgs,
+) -> JoinHandle<Result<()>> {
+    trace!("Jocker::log");
+    tokio::spawn(async move { Logs::new(args, state).run(event_tx.clone()).await })
+}
+
+pub async fn ps(
+    state: Arc<State>,
+    event_tx: mpsc::Sender<JockerEvent>,
+    processes: Vec<ProcessName>,
+) -> JoinHandle<Result<()>> {
+    trace!("Jocker::ps");
+    tokio::spawn(async move {
+        Ps::new(PsArgs { processes }, state)
+            .run(event_tx.clone())
+            .await
+    })
 }
 
 pub async fn restart(
@@ -119,6 +157,36 @@ pub async fn restart(
     })
 }
 
+pub async fn stack_list(
+    state: Arc<State>,
+    event_tx: mpsc::Sender<JockerEvent>,
+) -> JoinHandle<Result<()>> {
+    trace!("Jocker::stack_list");
+    tokio::spawn(async move {
+        event_tx
+            .send_or_log(JockerEvent::StackList(state.get_stacks().await?))
+            .await;
+        Ok(())
+    })
+}
+
+pub async fn stack_set(
+    state: Arc<State>,
+    event_tx: mpsc::Sender<JockerEvent>,
+    stack: String,
+) -> JoinHandle<Result<()>> {
+    trace!("Jocker::stack_set");
+    tokio::spawn(async move {
+        state.set_current_stack(&Some(stack.clone())).await?;
+        event_tx
+            .send_or_log(JockerEvent::StackChange(state.get_stack(&stack).await?))
+            .await;
+        Ps::new(PsArgs { processes: vec![] }, state)
+            .run(event_tx.clone())
+            .await
+    })
+}
+
 pub async fn start(
     state: Arc<State>,
     event_tx: mpsc::Sender<JockerEvent>,
@@ -126,7 +194,7 @@ pub async fn start(
 ) -> JoinHandle<Result<()>> {
     trace!("Jocker::start");
     tokio::spawn(async move {
-        Start::new(StartArgs { processes }, state.clone())
+        Start::new(StartArgs { processes }, state)
             .run(event_tx.clone())
             .await
     })

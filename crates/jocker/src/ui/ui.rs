@@ -8,7 +8,6 @@ use futures::StreamExt;
 use jocker_lib::{
     event::{JockerAction, JockerEvent, SendOrLog},
     jocker::JockerChannel,
-    state::State,
 };
 use ratatui::{
     DefaultTerminal, Frame,
@@ -67,12 +66,12 @@ struct States {
 }
 
 impl States {
-    async fn spawn(jocker: Arc<State>, event_tx: broadcast::Sender<UiEvent>) -> Self {
+    async fn spawn(jocker_channels: &JockerChannel, event_tx: broadcast::Sender<UiEvent>) -> Self {
         Self {
-            process: ProcessState::default().spawn(jocker.clone(), event_tx.clone()),
-            stack: StackState::default().spawn(jocker.clone(), event_tx.clone()),
+            process: ProcessState::default().spawn(jocker_channels.action_tx(), event_tx.clone()),
+            stack: StackState::default().spawn(jocker_channels.action_tx(), event_tx.clone()),
             log: LogState::default()
-                .spawn(jocker.clone(), event_tx.clone())
+                .spawn(jocker_channels.action_tx(), event_tx.clone())
                 .await,
         }
     }
@@ -136,13 +135,11 @@ impl Ui {
     /// matching status code. The terminal is *not* restored here: it stays the caller's
     /// responsibility, as it also owns [`ratatui::init()`].
     pub async fn spawn(
-        state: Arc<State>,
         channels: JockerChannel,
-
         mut terminal: DefaultTerminal,
     ) -> color_eyre::Result<Option<Shutdown>> {
         let (event_tx, mut event_rx) = broadcast::channel(16);
-        let states = States::spawn(state.clone(), event_tx.clone()).await;
+        let states = States::spawn(&channels, event_tx.clone()).await;
         let (jocker_action_tx, jocker_event_rx) = channels.into_inner();
 
         let _user_event_handle = tokio::spawn(Self::handle_user_event(event_tx.clone()));
@@ -204,23 +201,17 @@ impl Ui {
                 None
             }
             UiEvent::ActiveWidget(_)
-            | UiEvent::FetchedProcesses
             | UiEvent::NewLogs
             | UiEvent::RenderNeeded
             | UiEvent::SelectProcessWidget
             | UiEvent::SelectStackWidget
-            | UiEvent::SelectedProcesses(_)
-            | UiEvent::SelectedStack(_) => Some(RenderEvent::Render),
+            | UiEvent::SelectedProcesses(_) => Some(RenderEvent::Render),
             UiEvent::Quit => Some(RenderEvent::Quit(None)),
             UiEvent::JockerEvent(JockerEvent::Abort(reason)) => {
                 error!("Stopping due to abort event: {reason}");
                 Some(RenderEvent::Quit(None))
             }
             UiEvent::Signal(signal) => Some(RenderEvent::Quit(Some(signal))),
-            UiEvent::JockerEvent(event) => {
-                warn!("Unhandled JockerEvent {event:?}");
-                None
-            }
             _ => None,
         }
     }

@@ -1,20 +1,13 @@
-use std::{
-    collections::{BTreeMap, HashMap},
-    io::Write,
-    io::stdout,
-    sync::Arc,
-};
+use std::{collections::HashMap, io::Write, io::stdout, sync::Arc};
 use tokio_stream::{StreamExt, wrappers::ReceiverStream};
 
-use tokio::{
-    sync::mpsc::{self, Receiver, Sender},
-    task::JoinSet,
-};
+use tokio::{sync::mpsc, task::JoinSet};
 use tracing::{error, trace, warn};
 
 use crate::{
     common::{Exec, Process, ProcessState},
     error::{Error, Result},
+    event::JockerEvent,
 };
 
 use crate::state::State;
@@ -52,22 +45,24 @@ impl Logs {
         Logs { args, state }
     }
 
-    pub async fn run(&self) -> Result<(JoinSet<Result<()>>, Receiver<BTreeMap<usize, Vec<u8>>>)> {
+    pub async fn run(&self, event_tx: mpsc::Sender<JockerEvent>) -> Result<()> {
         let processes = self.state.filter_processes(&self.args.processes).await?;
         let mut handles = JoinSet::new();
-        let (tx, rx) = mpsc::channel((processes.len() * 2).max(1));
         for process in processes {
             let state = self.state.clone();
-            handles.spawn(run(state, process, self.args.clone(), tx.clone()));
+            handles.spawn(run(state, process, self.args.clone(), event_tx.clone()));
         }
 
-        Ok((handles, rx))
+        while (handles.join_next().await).is_some() {}
+
+        Ok(())
     }
 }
 
 impl Exec<()> for Logs {
     async fn exec(&self) -> Result<()> {
-        let (mut handles, rx) = self.run().await.unwrap();
+        let (_tx, rx) = mpsc::channel(64);
+        // let mut handles = self.run(tx).await.unwrap();
         let mut log_stream = ReceiverStream::new(rx);
 
         let processes = self.state.filter_processes(&self.args.processes).await?;
@@ -86,7 +81,7 @@ impl Exec<()> for Logs {
             .into_iter()
             .filter_map(|p| p.pid.map(|pid| (pid, p.name)))
             .collect::<HashMap<_, _>>();
-        while let Some(logs_by_pid) = log_stream.next().await {
+        while let Some(JockerEvent::Logs(logs_by_pid)) = log_stream.next().await {
             for (pid, log_bytes) in logs_by_pid {
                 let str = match String::from_utf8(log_bytes) {
                     Ok(str) => str,
@@ -121,8 +116,6 @@ impl Exec<()> for Logs {
             }
         }
 
-        while (handles.join_next().await).is_some() {}
-
         Ok(())
     }
 }
@@ -131,7 +124,8 @@ async fn run(
     state: Arc<State>,
     process: Process,
     args: LogsArgs,
-    log_tx: Sender<BTreeMap<usize, Vec<u8>>>,
+    event_tx: mpsc::Sender<JockerEvent>,
+    // log_tx: Sender<BTreeMap<usize, Vec<u8>>>,
 ) -> Result<()> {
     trace!(
         "Start log task for {}, follow = {}, prefix = {}, tail = {}",
@@ -145,7 +139,7 @@ async fn run(
         state
             .scheduler()
             .logs(
-                log_tx,
+                event_tx,
                 process.pid().ok_or_else(|| {
                     Error::new(pueue_lib::Error::Generic("PID missing for log".to_owned()).into())
                 })?,

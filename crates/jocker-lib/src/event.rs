@@ -1,28 +1,42 @@
+use std::collections::BTreeMap;
+
 use tracing::error;
 
-use crate::{common::ProcessState, types::ProcessName};
+use crate::{
+    common::{Process, ProcessState, Stack},
+    logs::LogsArgs,
+    types::ProcessName,
+};
 
 #[derive(Debug, Clone)]
 pub enum JockerAction {
-    Log(Vec<ProcessName>),
+    Log(LogsArgs),
     Restart(Vec<ProcessName>),
     Start(Vec<ProcessName>),
     Stop(Vec<ProcessName>),
+    // Process
+    ProcessFilter(Vec<ProcessName>),
+    // Stack
+    StackList,
+    StackSetCurrent(String),
 }
 
 #[derive(Debug, Clone)]
 pub enum JockerEvent {
+    /// Process listing
+    ProcessList(Vec<Process>),
     /// State update on a child process
     ProcessStateChange((ProcessName, ProcessState)),
+    /// Logs emitted by processes
+    Logs(BTreeMap<usize, Vec<u8>>),
+    /// Stack update
+    StackChange(Stack),
+    /// Stack listing
+    StackList(Vec<Stack>),
     /// Jocker main process aborted with a reason
     Abort(String),
     /// Generic message for UI feedback
     Message(JockerMessage),
-    // Building(ProcessName),
-    // Starting(ProcessName),
-    // Running(ProcessName),
-    // Stopping(ProcessName),
-    // Stopped(ProcessName),
 }
 
 #[derive(Debug, Clone)]

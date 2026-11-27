@@ -4,7 +4,6 @@ use jocker_lib::{
     Pid,
     common::{Process, ProcessState as JockerProcessState},
     event::{JockerAction, JockerEvent, SendOrLog},
-    state::State,
 };
 use ratatui::{
     buffer::Buffer,
@@ -14,8 +13,9 @@ use ratatui::{
 use tokio::sync::{
     RwLock,
     broadcast::{self, Sender},
+    mpsc,
 };
-use tracing::{error, trace};
+use tracing::trace;
 
 use crate::ui::{
     JockerWidgetState,
@@ -70,34 +70,43 @@ pub(super) struct ProcessState {
 }
 
 impl ProcessState {
-    pub(super) fn spawn(self, jocker: Arc<State>, event_tx: Sender<UiEvent>) -> Arc<RwLock<Self>> {
+    pub(super) fn spawn(
+        self,
+        jocker_action_tx: &mpsc::Sender<JockerAction>,
+        event_tx: Sender<UiEvent>,
+    ) -> Arc<RwLock<Self>> {
         let state: Arc<RwLock<ProcessState>> = Arc::new(RwLock::new(Self {
             active: true,
             ..Default::default()
         }));
-        tokio::spawn(Self::fetch_processes(
+        tokio::spawn(Self::handle_event(
             state.clone(),
-            jocker.clone(),
-            event_tx.clone(),
-            None,
+            jocker_action_tx.clone(),
+            event_tx,
         ));
-        tokio::spawn(Self::handle_event(state.clone(), jocker.clone(), event_tx));
         state
     }
 
     async fn handle_event(
         state: Arc<RwLock<ProcessState>>,
-        jocker: Arc<State>,
+        jocker_action_tx: mpsc::Sender<JockerAction>,
         event_tx: broadcast::Sender<UiEvent>,
     ) {
         let mut event_rx = event_tx.subscribe();
+        Self::fetch_processes(&jocker_action_tx).await;
         while let Ok(event) = event_rx.recv().await {
             let produced_event = match event {
                 UiEvent::JockerEvent(jocker_event) => {
                     let mut state = state.write().await;
                     match jocker_event {
+                        JockerEvent::ProcessList(processes) => {
+                            Self::set_process_list(&mut state, processes)
+                        }
                         JockerEvent::ProcessStateChange((process, process_state)) => {
                             Self::set_process_status(&mut state, process, process_state)
+                        }
+                        JockerEvent::StackChange(_stack) => {
+                            Self::fetch_processes(&jocker_action_tx).await
                         }
                         _ => None,
                     }
@@ -110,7 +119,6 @@ impl ProcessState {
                         ActiveWidgetEvent::Select => Some(Self::toggle_select(&mut state)),
                     }
                 }
-                UiEvent::FetchedProcesses => Some(UiEvent::SelectedProcesses(vec![])),
                 UiEvent::RestartProcesses => {
                     let mut state = state.write().await;
                     Some(Self::restart_selected(&mut state))
@@ -122,16 +130,6 @@ impl ProcessState {
                 UiEvent::SelectStackWidget => {
                     state.write().await.active = false;
                     Some(UiEvent::RenderNeeded)
-                }
-                UiEvent::SelectedStack(stack) => {
-                    Self::fetch_processes(
-                        state.clone(),
-                        jocker.clone(),
-                        event_tx.clone(),
-                        Some(stack),
-                    )
-                    .await;
-                    None
                 }
                 UiEvent::StartProcesses => {
                     let mut state = state.write().await;
@@ -149,34 +147,11 @@ impl ProcessState {
         }
     }
 
-    async fn fetch_processes(
-        state: Arc<RwLock<ProcessState>>,
-        jocker: Arc<State>,
-        event_tx: broadcast::Sender<UiEvent>,
-        stack: Option<String>,
-    ) {
-        if stack.is_some()
-            && let Err(e) = jocker.set_current_stack(&stack).await
-        {
-            error!("unable to set current stack: {e}");
-        }
-        match jocker.filter_processes(&[]).await {
-            Ok(processes) => {
-                let processes = processes
-                    .into_iter()
-                    .map(UiProcess::from)
-                    .collect::<Vec<_>>();
-                let mut state = state.write().await;
-                state.processes = processes;
-                if !state.processes.is_empty() {
-                    state.table_state.select(Some(0));
-                }
-                if let Err(e) = event_tx.send(UiEvent::FetchedProcesses) {
-                    error!("unable to send ui event from ProcessWidget::fetch_processes: {e}");
-                }
-            }
-            Err(e) => error!("unable to fetch processes: {e}"),
-        }
+    async fn fetch_processes(jocker_action_tx: &mpsc::Sender<JockerAction>) -> Option<UiEvent> {
+        jocker_action_tx
+            .send_or_log(JockerAction::ProcessFilter(vec![]))
+            .await;
+        None
     }
 
     fn get_selected_processes(state: &mut ProcessState) -> Vec<String> {
@@ -202,6 +177,22 @@ impl ProcessState {
     fn scroll_up(table_state: &mut TableState) -> UiEvent {
         table_state.scroll_up_by(1);
         UiEvent::RenderNeeded
+    }
+
+    fn set_process_list(
+        process_state: &mut ProcessState,
+        processes: Vec<Process>,
+    ) -> Option<UiEvent> {
+        trace!("ProcessWidget::set_process_list");
+        let processes = processes
+            .into_iter()
+            .map(UiProcess::from)
+            .collect::<Vec<_>>();
+        process_state.processes = processes;
+        if !process_state.processes.is_empty() {
+            process_state.table_state.select(Some(0));
+        }
+        Some(UiEvent::RenderNeeded)
     }
 
     fn set_process_status(
