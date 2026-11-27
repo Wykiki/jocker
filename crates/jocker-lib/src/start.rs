@@ -30,7 +30,11 @@ impl Start {
         Start { args, state }
     }
 
-    async fn build(&self, processes: &[Process]) -> Result<()> {
+    async fn build(
+        &self,
+        processes: &[Process],
+        event_tx: &mpsc::Sender<JockerEvent>,
+    ) -> Result<()> {
         let binaries: Vec<&str> = processes.iter().map(|p| p.binary()).collect();
         let cargo_args: Vec<&str> = processes
             .iter()
@@ -45,7 +49,7 @@ impl Start {
         .await
         {
             Ok(mut build_process) => {
-                build_process.log_to_console().await?;
+                build_process.log_to_sender(event_tx).await?;
                 let build_exit_status = build_process.wait().await?;
 
                 if !build_exit_status.success() {
@@ -80,7 +84,7 @@ impl Start {
                 )))
                 .await;
         }
-        self.build(processes.as_slice()).await?;
+        self.build(processes.as_slice(), &event_tx).await?;
         for process in processes {
             let process_name = process.name().to_string();
             event_tx
@@ -176,8 +180,31 @@ impl Start {
 
 impl Exec<()> for Start {
     async fn exec(&self) -> Result<()> {
-        let (tx, _rx) = mpsc::channel(64);
-        self.run(tx.clone()).await
+        let (tx, mut rx) = mpsc::channel(64);
+        tokio::spawn(async move {
+            while let Some(event) = rx.recv().await {
+                if let JockerEvent::Message(message) = event {
+                    match message {
+                        JockerMessage::CargoStdout(line) | JockerMessage::CargoStderr(line) => {
+                            println!("{line}")
+                        }
+                        JockerMessage::ProcessAlreadyStarted(process) => {
+                            println!("Process already started : {process}")
+                        }
+                        JockerMessage::ProcessAlreadyStopped(process) => {
+                            println!("Process already stopped : {process}")
+                        }
+                        JockerMessage::ProcessStopping(process) => {
+                            println!("Stopping process : {process}")
+                        }
+                        JockerMessage::ProcessStartError(process, e) => {
+                            println!("{process} in error: {e}")
+                        }
+                    }
+                }
+            }
+        });
+        self.run(tx).await
     }
 }
 

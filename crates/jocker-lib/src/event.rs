@@ -41,9 +41,11 @@ pub enum JockerEvent {
 
 #[derive(Debug, Clone)]
 pub enum JockerMessage {
+    CargoStdout(String),
+    CargoStderr(String),
     ProcessAlreadyStarted(String),
     ProcessAlreadyStopped(String),
-    ProcessStartError(String, String),
+    ProcessStartError(ProcessName, String),
     ProcessStopping(String),
 }
 
